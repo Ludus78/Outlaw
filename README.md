@@ -6,6 +6,8 @@ Chaque membre du groupe qui a l'addon partage ses infos avec les autres (préfix
 
 ## La fenêtre « Escouade Outlaw »
 
+Elle s'affiche quand tu rejoins un groupe et se masque quand tu te retrouves seul (`/outlaw` l'affiche quand même, pour tester en solo). `/outlaw taille 1.5` l'agrandit (de 0.8 à 2, 1.25 par défaut).
+
 Une ligne par membre :
 
 - **Nom et classe**, en couleur de classe.
@@ -35,9 +37,18 @@ Le client WoW Forever réserve le journal de combat à Blizzard. Outlaw ne l'uti
 - `/outlaw resetdeaths` : remettre les compteurs de morts du groupe à zéro.
 - `/outlaw kos` : la liste ; `/outlaw kos add [nom]` (sans nom : la cible), `/outlaw kos del <nom>`, `/outlaw kos clear`.
 - `/outlaw splash` : revoir l'image d'accueil.
+- `/outlaw taille <0.8-2>` : taille de la fenêtre.
+- `/outlaw debug` : ce que l'addon voit (API du client, messages envoyés et reçus, qui a Outlaw dans le groupe, dernière erreur). À taper quand un membre ne reçoit pas les infos.
 
-À la première ouverture, une image d'accueil s'affiche : double-cliquer dessus pour continuer. Elle ne revient plus ensuite. Après avoir installé l'addon, redémarrer complètement le jeu (pas `/reload`) pour que l'image se charge.
+La première fois que tu es en groupe, une image d'accueil s'affiche : double-cliquer dessus pour continuer. Elle ne revient plus ensuite (jamais en solo). Après avoir installé l'addon, redémarrer complètement le jeu (pas `/reload`) pour que l'image se charge.
+
+Chaque membre doit avoir Outlaw 1.1 ou plus : la 1.0 plantait à la connexion sur le client WoW Forever et n'envoyait rien.
 
 ## État
 
-Pas encore lancé dans WoW, ni testé hors du jeu.
+Lancé dans WoW Forever (1.0) ; la 1.1 est vérifiée hors du jeu avec Lua 5.1 et une API Retail simulée (pas de fonctions Classic, PV secrets), pas encore relancée en jeu.
+
+## Versions
+
+- **1.1** : API Retail du client WoW Forever (objets, sorts, journal de quêtes), une erreur n'arrête plus le reste ; fenêtre masquée en solo ; image d'accueil au premier groupe ; fenêtre 25 % plus grande et crâne plus gros ; barre de vie même quand les PV sont secrets ; `/outlaw taille`, `/outlaw debug`.
+- **1.0** : première version.

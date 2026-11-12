@@ -52,7 +52,8 @@ local RES_INFO = {   -- clé, libellé court (ligne), libellé long (info-bulle)
 local floor = math.floor
 
 -- Icônes (les emojis ne s'affichent pas dans les polices de WoW -> textures)
-local ICON_SKULL = "|TInterface\\TargetingFrame\\UI-TargetingFrame-Skull:12:12|t"
+local ICON_SKULL = "|TInterface\\TargetingFrame\\UI-TargetingFrame-Skull:16:16|t"
+local DEFAULT_SCALE = 1.25   -- taille de la fenêtre ; /outlaw taille 0.8 à 2
 local ICON_SWORD = "|TInterface\\Icons\\INV_Sword_04:14:14|t"
 
 -- Sons (identifiants SOUNDKIT, valeurs de secours)
@@ -191,15 +192,33 @@ end
 -------------------------------------------------------------------------------
 -- Ressources du joueur local (nourriture, eau, munitions, éclats, durabilité)
 -------------------------------------------------------------------------------
+-- Le client WoW Forever suit l'API Retail : les anciennes fonctions globales
+-- (GetSpellInfo, GetItemSpell, GetItemInfo, GetItemCount...) peuvent manquer.
+-- On prend la version C_* quand elle existe, l'ancienne sinon.
+local ItemSpell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
+local ItemInfo  = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+local ItemCount = (C_Item and C_Item.GetItemCount) or GetItemCount
+
+local function SpellName(id)
+    if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(id) end
+    if C_Spell and C_Spell.GetSpellInfo then
+        local info = C_Spell.GetSpellInfo(id)
+        return info and info.name
+    end
+    if GetSpellInfo then return (GetSpellInfo(id)) end
+    return nil
+end
+
 local FOOD_SPELL, DRINK_SPELL       -- noms localisés des sorts "Nourriture"/"Boisson"
 local itemKind = {}                 -- itemID -> "food" | "drink" | false
 
 local function GetItemKind(itemID)
     local k = itemKind[itemID]
     if k ~= nil then return k end
-    FOOD_SPELL  = FOOD_SPELL  or GetSpellInfo(433)   -- sort "Nourriture"
-    DRINK_SPELL = DRINK_SPELL or GetSpellInfo(430)   -- sort "Boisson"
-    local spell = GetItemSpell(itemID)
+    if not ItemSpell then return false end
+    FOOD_SPELL  = FOOD_SPELL  or SpellName(433)   -- sort "Nourriture"
+    DRINK_SPELL = DRINK_SPELL or SpellName(430)   -- sort "Boisson"
+    local spell = ItemSpell(itemID)
     if spell then
         if spell == FOOD_SPELL then k = "food"
         elseif spell == DRINK_SPELL then k = "drink"
@@ -208,7 +227,7 @@ local function GetItemKind(itemID)
         return k
     end
     -- infos de l'objet pas encore en cache : on ne mémorise le "non" que si l'objet est connu
-    if GetItemInfo(itemID) then itemKind[itemID] = false end
+    if ItemInfo and ItemInfo(itemID) then itemKind[itemID] = false end
     return false
 end
 
@@ -248,7 +267,7 @@ local function CollectMyResources()
 
     -- éclats d'âme (objet 6265) : démonistes uniquement
     local shards = -1
-    if class == "WARLOCK" then shards = GetItemCount(6265) or 0 end
+    if class == "WARLOCK" and ItemCount then shards = ItemCount(6265) or 0 end
 
     -- durabilité : pièce d'équipement la plus abîmée
     local dura
@@ -297,13 +316,21 @@ end
 -------------------------------------------------------------------------------
 -- Envoi de messages
 -------------------------------------------------------------------------------
+-- Compteurs pour /outlaw debug
+local diag = { sent = 0, lastSend = "-", received = 0, from = {}, errors = 0, lastError = nil, warned = false }
+
 local function Send(msg)
     if testMode or not IsInGroup() then return end
+    local ok, result
     if C_ChatInfo and C_ChatInfo.SendAddonMessage then
-        C_ChatInfo.SendAddonMessage(PREFIX, msg, CHANNEL)
+        ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX, msg, CHANNEL)
     elseif SendAddonMessage then
-        SendAddonMessage(PREFIX, msg, CHANNEL)
+        ok, result = pcall(SendAddonMessage, PREFIX, msg, CHANNEL)
+    else
+        ok, result = false, "aucune fonction d'envoi"
     end
+    diag.sent = diag.sent + 1
+    diag.lastSend = ok and tostring(result) or ("erreur : " .. tostring(result))
 end
 
 local function BroadcastStatus()
@@ -324,9 +351,46 @@ local function BroadcastResources(force)
 end
 
 -- Quêtes suivies du joueur local : { {title=, objs={...}}, ... }
+-- Journal de quêtes Retail (C_QuestLog, celui de WoW Forever) ; l'ancien sinon.
+local QL = C_QuestLog
+local MAX_QUESTS = 5
+
+local function QuestFromID(qid)
+    local title = QL.GetTitleForQuestID and QL.GetTitleForQuestID(qid)
+    if not title or title == "" then return nil end
+    local objs = {}
+    for _, o in ipairs((QL.GetQuestObjectives and QL.GetQuestObjectives(qid)) or {}) do
+        if o.text and o.text ~= "" then objs[#objs + 1] = o.text end
+    end
+    return { title = title, objs = objs }
+end
+
 local function CollectMyQuests()
     local out = {}
-    if not (GetNumQuestWatches and GetQuestIndexForWatch) then return out end
+    if QL and QL.GetQuestObjectives then
+        -- les quêtes suivies...
+        if QL.GetNumQuestWatches and QL.GetQuestIDForQuestWatchIndex then
+            for w = 1, QL.GetNumQuestWatches() or 0 do
+                local qid = QL.GetQuestIDForQuestWatchIndex(w)
+                local q = qid and QuestFromID(qid)
+                if q then out[#out + 1] = q end
+                if #out >= MAX_QUESTS then break end
+            end
+        end
+        -- ...ou, si aucune n'est suivie, les premières quêtes du journal
+        if #out == 0 and QL.GetNumQuestLogEntries and QL.GetInfo then
+            for i = 1, QL.GetNumQuestLogEntries() or 0 do
+                local info = QL.GetInfo(i)
+                if info and not info.isHeader and info.questID then
+                    local q = QuestFromID(info.questID)
+                    if q then out[#out + 1] = q end
+                    if #out >= MAX_QUESTS then break end
+                end
+            end
+        end
+        return out
+    end
+    if not (GetNumQuestWatches and GetQuestIndexForWatch and GetQuestLogTitle) then return out end
     for w = 1, GetNumQuestWatches() do
         local idx = GetQuestIndexForWatch(w)
         if idx then
@@ -360,21 +424,36 @@ local function BroadcastQuests(force)
 end
 
 -- Envois temporisés : regroupe les rafales d'événements
+-- Une erreur est notée (voir /outlaw debug) au lieu d'arrêter tout le reste.
+-- Seule la première de la session est signalée dans le chat.
+local function Safe(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then
+        diag.errors = diag.errors + 1
+        diag.lastError = tostring(err)
+        if not diag.warned then
+            diag.warned = true
+            Print("|cffff4040Erreur interne|r : " .. tostring(err) .. " (/outlaw debug)")
+        end
+    end
+    return ok
+end
+
 local pendingStatus, pendingQuests, pendingRes = false, false, false
 local function ScheduleStatus()
     if pendingStatus then return end
     pendingStatus = true
-    C_Timer.After(1.5, function() pendingStatus = false; BroadcastStatus() end)
+    C_Timer.After(1.5, function() pendingStatus = false; Safe(BroadcastStatus) end)
 end
 local function ScheduleQuests(force)
     if pendingQuests and not force then return end
     pendingQuests = true
-    C_Timer.After(1.5, function() pendingQuests = false; BroadcastQuests(force) end)
+    C_Timer.After(1.5, function() pendingQuests = false; Safe(BroadcastQuests, force) end)
 end
 local function ScheduleResources(force)
     if pendingRes and not force then return end
     pendingRes = true
-    C_Timer.After(2, function() pendingRes = false; BroadcastResources(force) end)
+    C_Timer.After(2, function() pendingRes = false; Safe(BroadcastResources, force) end)
 end
 
 -------------------------------------------------------------------------------
@@ -508,7 +587,9 @@ local function GetMembers()
                     end
                 end
                 -- PV en direct (API native, fonctionne aussi sans l'addon)
-                local hpCur, hpMax = Open(UnitHealth(unit)), Open(UnitHealthMax(unit))
+                -- valeurs brutes (peut-être secrètes) : une barre de statut sait les afficher
+                m.rawCur, m.rawMax = UnitHealth(unit), UnitHealthMax(unit)
+                local hpCur, hpMax = Open(m.rawCur), Open(m.rawMax)
                 m.hpCur, m.hpMax = hpCur, hpMax
                 m.hp = (hpCur and hpMax and hpMax > 0) and (hpCur / hpMax) or nil
                 m.dead = Open(UnitIsDeadOrGhost(unit)) and true or false
@@ -595,6 +676,7 @@ local function UpdateUI()
 
             -- Barre de vie
             local bar = row.hp
+            bar:SetMinMaxValues(0, 1)
             if m.offline then
                 bar:SetValue(0); bar.text:SetText("|cff808080Hors ligne|r")
             elseif m.dead then
@@ -605,6 +687,11 @@ local function UpdateUI()
                 if m.hp > 0.5 then bar:SetStatusBarColor(0.1, 0.8, 0.1)
                 elseif m.hp > LOW_HP then bar:SetStatusBarColor(0.9, 0.8, 0.1)
                 else bar:SetStatusBarColor(0.9, 0.1, 0.1) end
+            elseif m.rawCur and m.rawMax and pcall(bar.SetMinMaxValues, bar, 0, m.rawMax)
+                and pcall(bar.SetValue, bar, m.rawCur) then
+                -- PV secrets (moteur Retail) : la barre les affiche, le texte ne peut pas
+                bar:SetStatusBarColor(0.1, 0.8, 0.1)
+                bar.text:SetText("")
             else
                 bar:SetValue(0); bar.text:SetText("?")
             end
@@ -756,6 +843,7 @@ end
 local function CreateUI()
     mainFrame = CreateFrame("Frame", "OutlawFrame", UIParent, BACKDROP_TPL)
     mainFrame:SetSize(WIDTH, HEAD_H + ROW_H + 4)
+    mainFrame:SetScale(db.scale or DEFAULT_SCALE)
     mainFrame:SetFrameStrata("MEDIUM")
     mainFrame:SetClampedToScreen(true)
     mainFrame:SetMovable(true)
@@ -816,6 +904,7 @@ local function CreateUI()
     -- Bannière d'alerte (au-dessus de la fenêtre)
     banner = CreateFrame("Frame", "OutlawBanner", UIParent, BACKDROP_TPL)
     banner:SetSize(WIDTH, 24)
+    banner:SetScale(db.scale or DEFAULT_SCALE)
     banner:SetPoint("BOTTOMLEFT", mainFrame, "TOPLEFT", 0, 2)
     banner:SetFrameStrata("HIGH")
     banner:SetBackdrop({
@@ -843,7 +932,7 @@ local function CreateUI()
 
     -- Rafraîchissement régulier (PV, zone, XP...)
     C_Timer.NewTicker(0.5, function()
-        if mainFrame:IsShown() then UpdateUI() end
+        if mainFrame:IsShown() then Safe(UpdateUI) end
     end)
 
     UpdateUI()
@@ -899,12 +988,49 @@ end
 -------------------------------------------------------------------------------
 -- Partage des quêtes
 -------------------------------------------------------------------------------
+-- Partage espacé (le serveur limite les invitations trop rapprochées)
+local function PushSpaced(list, push)
+    for k, item in ipairs(list) do
+        C_Timer.After((k - 1) * 0.6, function()
+            Safe(push, item)
+            if k == #list then Print(#list .. " quête(s) partagée(s) avec le groupe.") end
+        end)
+    end
+end
+
+-- Journal Retail (WoW Forever) : quêtes par identifiant
+local function ShareRetail()
+    local pushable = {}
+    for i = 1, QL.GetNumQuestLogEntries() or 0 do
+        local info = QL.GetInfo(i)
+        if info and not info.isHeader and info.questID and QL.IsPushableQuest(info.questID) then
+            pushable[#pushable + 1] = info.questID
+        end
+    end
+    if #pushable == 0 then Print("0 quête partageable."); return end
+    local selected = QL.GetSelectedQuest and QL.GetSelectedQuest()
+    PushSpaced(pushable, function(qid)
+        QL.SetSelectedQuest(qid)
+        QuestLogPushQuest()
+        if qid == pushable[#pushable] and selected and selected > 0 then QL.SetSelectedQuest(selected) end
+    end)
+end
+
 function Outlaw_ShareAllQuests()
     if testMode then Print("Mode test : partage désactivé."); return end
     if not IsInGroup() then Print("Vous n'êtes pas dans un groupe."); return end
+    if not QuestLogPushQuest then Print("Ce client ne permet pas de partager les quêtes."); return end
+    if QL and QL.GetInfo and QL.IsPushableQuest and QL.SetSelectedQuest then
+        Safe(ShareRetail)
+        return
+    end
+    if not (GetQuestLogTitle and SelectQuestLogEntry and GetQuestLogPushable) then
+        Print("Ce client ne permet pas de partager les quêtes.")
+        return
+    end
 
     local selected = GetQuestLogSelection()
-    ExpandQuestHeader(0)  -- déplie toutes les catégories pour voir toutes les quêtes
+    if ExpandQuestHeader then ExpandQuestHeader(0) end  -- déplie toutes les catégories
 
     -- 1) repère les quêtes partageables
     local pushable = {}
@@ -922,26 +1048,25 @@ function Outlaw_ShareAllQuests()
         return
     end
 
-    -- 2) partage espacé (le serveur limite les invitations trop rapprochées)
-    for k, idx in ipairs(pushable) do
-        C_Timer.After((k - 1) * 0.6, function()
-            SelectQuestLogEntry(idx)
-            if GetQuestLogPushable() then QuestLogPushQuest() end
-            if k == #pushable then
-                if selected and selected > 0 then SelectQuestLogEntry(selected) end
-                Print(#pushable .. " quête(s) partagée(s) avec le groupe.")
-            end
-        end)
-    end
+    -- 2) partage espacé
+    PushSpaced(pushable, function(idx)
+        SelectQuestLogEntry(idx)
+        if GetQuestLogPushable() then QuestLogPushQuest() end
+        if idx == pushable[#pushable] and selected and selected > 0 then SelectQuestLogEntry(selected) end
+    end)
 end
 
 -------------------------------------------------------------------------------
 -- Réception des messages d'addon
 -------------------------------------------------------------------------------
 local function OnAddonMessage(prefix, text, channel, sender)
-    if prefix ~= PREFIX or not sender then return end
+    prefix, text, sender = Open(prefix), Open(text), Open(sender)
+    if prefix ~= PREFIX or not sender or not text then return end
     local name = Ambiguate and Ambiguate(sender, "short") or sender
+    name = ShortName(name)
     if name == me then return end
+    diag.received = diag.received + 1
+    diag.from[name] = (diag.from[name] or 0) + 1
 
     local cmd, a, b, c, d, e, f, g, h = strsplit("^", text)
 
@@ -986,6 +1111,12 @@ local function OnAddonMessage(prefix, text, channel, sender)
         end
     elseif cmd == "KS" then
         if a then CheckKOS(a, nil, name, b) end
+    elseif cmd == "HI" then
+        -- un membre vient d'arriver ou de recharger : on lui renvoie tout
+        GetData(name)
+        ScheduleStatus()
+        ScheduleQuests(true)
+        ScheduleResources(true)
     end
     UpdateUI()
 end
@@ -1085,37 +1216,52 @@ function handlers.ADDON_LOADED(addon)
         RegisterAddonMessagePrefix(PREFIX)
     end
     CreateUI()
+    mainFrame:Hide()   -- affichée par FollowGroup dès qu'on est en groupe
     -- détection JcJ et avis de recherche ; une erreur ne doit pas spammer toutes les 0,5 s
-    C_Timer.NewTicker(0.5, function() pcall(ScanEnemies) end)
+    C_Timer.NewTicker(0.5, function() Safe(ScanEnemies) end)
+end
+
+-- Seul : fenêtre masquée ; en groupe : affichée. Ne réagit qu'au changement,
+-- donc /outlaw garde la main (pour les tests en solo).
+local wasInGroup = nil
+local function FollowGroup()
+    local inGroup = IsInGroup() and true or false
+    if inGroup == wasInGroup then return end
+    wasInGroup = inGroup
+    if mainFrame and not testMode then mainFrame:SetShown(inGroup) end
+    -- l'image d'accueil : la première fois qu'on est en groupe, jamais en solo
+    if inGroup and not db.splashSeen then ShowSplash() end
 end
 
 function handlers.PLAYER_ENTERING_WORLD()
     me = UnitName("player") or me
     readyAt = GetTime() + 10
-    RebuildGroupCache()
-    selfQuests = CollectMyQuests()
-    selfRes = CollectMyResources()
+    Safe(RebuildGroupCache)
+    Safe(function() selfQuests = CollectMyQuests() end)
+    Safe(function() selfRes = CollectMyResources() end)
     lastGroupSize = GetNumGroupMembers()
     ScheduleStatus()
     ScheduleQuests(true)
     ScheduleResources(true)
-    UpdateUI()
-    if not db.splashSeen then ShowSplash() end   -- première ouverture
+    Send("HI")   -- demande aux autres membres de renvoyer leurs infos
+    Safe(FollowGroup)
+    Safe(UpdateUI)
 end
 
 local pendingKOSSync = false
 function handlers.GROUP_ROSTER_UPDATE()
-    RebuildGroupCache()
+    Safe(RebuildGroupCache)
     ScheduleStatus()
     ScheduleQuests(true)      -- présente nos quêtes aux nouveaux arrivants
     ScheduleResources(true)
     local size = GetNumGroupMembers()
     if size > lastGroupSize and not pendingKOSSync then
         pendingKOSSync = true   -- partage la liste KOS avec le nouveau membre
-        C_Timer.After(4, function() pendingKOSSync = false; SyncKOS() end)
+        C_Timer.After(4, function() pendingKOSSync = false; Safe(SyncKOS) end)
     end
     lastGroupSize = size
-    UpdateUI()
+    Safe(FollowGroup)
+    Safe(UpdateUI)
 end
 
 function handlers.PLAYER_DEAD()
@@ -1176,7 +1322,7 @@ end
 events:SetScript("OnEvent", function(_, event, ...)
     if not db and event ~= "ADDON_LOADED" then return end   -- attend le chargement de OutlawDB
     local fn = handlers[event]
-    if fn then fn(...) end
+    if fn then Safe(fn, ...) end
 end)
 
 -------------------------------------------------------------------------------
@@ -1206,8 +1352,43 @@ local function ToggleTest()
         Print("Mode test désactivé.")
         banner:Hide()
         RebuildGroupCache()
+        wasInGroup = nil
+        FollowGroup()   -- seul : la fenêtre se masque de nouveau
         UpdateUI()
     end
+end
+
+-- /outlaw debug : de quoi comprendre pourquoi un membre ne reçoit rien
+local function Debug()
+    local build, num, _, iface = GetBuildInfo()
+    Print("Debug - client " .. tostring(build) .. " (" .. tostring(num) .. "), interface " .. tostring(iface))
+    local function has(v) return v and "|cff00ff00oui|r" or "|cffff4040non|r" end
+    DEFAULT_CHAT_FRAME:AddMessage("  API : C_ChatInfo.SendAddonMessage " .. has(C_ChatInfo and C_ChatInfo.SendAddonMessage)
+        .. ", C_QuestLog " .. has(QL) .. ", C_Item " .. has(C_Item) .. ", partage de quêtes " .. has(QuestLogPushQuest)
+        .. ", issecretvalue " .. has(issecretvalue))
+    DEFAULT_CHAT_FRAME:AddMessage("  Groupe : " .. (IsInGroup() and (GetNumGroupMembers() .. " membres") or "seul")
+        .. " - messages envoyés " .. diag.sent .. " (dernier : " .. diag.lastSend .. "), reçus " .. diag.received)
+    for _, unit in ipairs(UNITS) do
+        if unit ~= "player" and UnitExists(unit) then
+            local name = Open(UnitName(unit)) or "?"
+            local got = diag.from[name]
+            DEFAULT_CHAT_FRAME:AddMessage("  " .. name .. " : " .. (got and ("|cff00ff00Outlaw détecté|r, " .. got .. " message(s)")
+                or "|cffff4040rien reçu|r (pas d'Outlaw, ou ancienne version)"))
+        end
+    end
+    DEFAULT_CHAT_FRAME:AddMessage("  Erreurs : " .. diag.errors .. (diag.lastError and (" - dernière : " .. diag.lastError) or ""))
+end
+
+local function SetScaleCommand(arg)
+    local s = tonumber(((arg or ""):gsub(",", ".")))
+    if not s or s < 0.8 or s > 2 then
+        Print("Usage : /outlaw taille 0.8 à 2 (actuelle : " .. (db.scale or DEFAULT_SCALE) .. ")")
+        return
+    end
+    db.scale = s
+    mainFrame:SetScale(s)
+    banner:SetScale(s)
+    Print("Taille de la fenêtre : " .. s)
 end
 
 -- "jean" -> "Jean" (les noms de personnages commencent par une majuscule)
@@ -1300,8 +1481,12 @@ SlashCmdList["OUTLAW"] = function(msg)
         KOSCommand(rest)
     elseif cmd == "splash" then
         ShowSplash()
+    elseif cmd == "debug" then
+        Debug()
+    elseif cmd == "taille" or cmd == "scale" then
+        SetScaleCommand(rest)
     else
-        Print("Commandes : /outlaw (afficher/masquer), reset, test, resetdeaths, kos [liste|add|del|clear], splash")
+        Print("Commandes : /outlaw (afficher/masquer), reset, test, resetdeaths, kos [liste|add|del|clear], splash, taille <0.8-2>, debug")
         Print("Dev par Ludus")
     end
 end

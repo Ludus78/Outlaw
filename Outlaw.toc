@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: Outlaw
+## Notes: Outlaw squad: level and XP, gold, talents, deaths, health, zone, supplies and tracked quests of every group member; share all quests in one click; wild PvP alerts and a shared kill-on-sight list. /outlaw
+## Notes-frFR: Escouade Outlaw : niveau et XP, or, talents, morts, PV, zone, ressources et quêtes suivies de chaque membre du groupe ; partage de toutes les quêtes en un clic ; alertes JcJ sauvage et avis de recherche partagé. Dev par Ludus. /outlaw
+## Author: Ludus
+## X-Credits: Dev par Ludus
+## Version: 1.0.0
+## IconTexture: Interface\Icons\INV_Sword_04
+## SavedVariables: OutlawDB
+
+Outlaw.lua

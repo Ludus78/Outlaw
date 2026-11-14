@@ -884,13 +884,24 @@ local function CreateUI()
 
     local collapse = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
     collapse:SetSize(20, 18)
-    collapse:SetPoint("TOPRIGHT", -6, -5)
+    collapse:SetPoint("TOPRIGHT", -30, -5)
     collapse:SetText("-")
     collapse:SetScript("OnClick", function()
         db.collapsed = not db.collapsed
         UpdateUI()
     end)
     mainFrame.collapse = collapse
+
+    -- Masquer complètement la fenêtre (la rouvrir avec /outlaw)
+    local close = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
+    close:SetSize(20, 18)
+    close:SetPoint("TOPRIGHT", -6, -5)
+    close:SetText("X")
+    close:SetScript("OnClick", function()
+        mainFrame:Hide()
+        Print("Fenêtre masquée. /outlaw pour la réafficher.")
+    end)
+    mainFrame.close = close
 
     local share = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
     share:SetSize(100, 18)

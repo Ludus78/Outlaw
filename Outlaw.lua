@@ -353,6 +353,7 @@ end
 -- Quêtes suivies du joueur local : { {title=, objs={...}}, ... }
 -- Journal de quêtes Retail (C_QuestLog, celui de WoW Forever) ; l'ancien sinon.
 local QL = C_QuestLog
+local ShareAllQuests  -- set below, called by the Share button
 local MAX_QUESTS = 5
 
 local function QuestFromID(qid)
@@ -907,7 +908,7 @@ local function CreateUI()
     share:SetSize(100, 18)
     share:SetPoint("RIGHT", collapse, "LEFT", -4, 0)
     share:SetText("Partager Quêtes")
-    share:SetScript("OnClick", function() Outlaw_ShareAllQuests() end)
+    share:SetScript("OnClick", function() ShareAllQuests() end)
     mainFrame.share = share
 
     for i = 1, MAX_ROWS do rows[i] = CreateRow(i) end
@@ -1027,7 +1028,7 @@ local function ShareRetail()
     end)
 end
 
-function Outlaw_ShareAllQuests()
+ShareAllQuests = function()
     if testMode then Print("Mode test : partage désactivé."); return end
     if not IsInGroup() then Print("Vous n'êtes pas dans un groupe."); return end
     if not QuestLogPushQuest then Print("Ce client ne permet pas de partager les quêtes."); return end
@@ -1035,36 +1036,7 @@ function Outlaw_ShareAllQuests()
         Safe(ShareRetail)
         return
     end
-    if not (GetQuestLogTitle and SelectQuestLogEntry and GetQuestLogPushable) then
-        Print("Ce client ne permet pas de partager les quêtes.")
-        return
-    end
-
-    local selected = GetQuestLogSelection()
-    if ExpandQuestHeader then ExpandQuestHeader(0) end  -- déplie toutes les catégories
-
-    -- 1) repère les quêtes partageables
-    local pushable = {}
-    for i = 1, GetNumQuestLogEntries() do
-        local _, _, _, isHeader = GetQuestLogTitle(i)
-        if not isHeader then
-            SelectQuestLogEntry(i)
-            if GetQuestLogPushable() then pushable[#pushable + 1] = i end
-        end
-    end
-    if selected and selected > 0 then SelectQuestLogEntry(selected) end
-
-    if #pushable == 0 then
-        Print("0 quête partageable.")
-        return
-    end
-
-    -- 2) partage espacé
-    PushSpaced(pushable, function(idx)
-        SelectQuestLogEntry(idx)
-        if GetQuestLogPushable() then QuestLogPushQuest() end
-        if idx == pushable[#pushable] and selected and selected > 0 then SelectQuestLogEntry(selected) end
-    end)
+    Print("Ce client ne permet pas de partager les quêtes.")
 end
 
 -------------------------------------------------------------------------------

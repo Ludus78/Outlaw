@@ -154,6 +154,20 @@ local function FormatMoney(copper)
 end
 
 local function GetUnspentTalents()
+    local fallback
+    if GetNumUnspentTalents then
+        local ok, n = pcall(GetNumUnspentTalents)
+        if ok and type(n) == "number" then
+            if n > 0 then return n end
+            fallback = n
+        end
+    end
+    if C_ClassTalents and C_ClassTalents.HasUnspentTalentPoints then
+        local ok, has, classPts, specPts = pcall(C_ClassTalents.HasUnspentTalentPoints)
+        if ok and has then return math.max(1, (classPts or 0) + (specPts or 0)) end
+        if ok and fallback == nil then fallback = 0 end
+    end
+    if fallback ~= nil then return fallback end
     if UnitCharacterPoints then
         return (UnitCharacterPoints("player")) or 0
     elseif GetUnspentTalentPoints then
@@ -568,18 +582,20 @@ local function GetMembers()
     local list = {}
     for _, unit in ipairs(UNITS) do
         if UnitExists(unit) then
-            local name = UnitName(unit)
-            if name then
-                local _, token = UnitClass(unit)
+            local name = Open(UnitName(unit))
+            if type(name) == "string" and name ~= "" then
+                local _, rawToken = UnitClass(unit)
+                local token = Open(rawToken)
+                local lvl = Open(UnitLevel(unit))
                 local m
                 if unit == "player" then
-                    m = { name = name, class = token, level = UnitLevel("player"), xp = GetXPPercent(),
+                    m = { name = name, class = token, level = lvl or 0, xp = GetXPPercent(),
                           money = GetMoney(), talents = GetUnspentTalents(), deaths = db.deaths[name] or 0,
                           quests = selfQuests, res = selfRes, sub = CurrentSubZone(), zone = GetZoneText(),
                           hasAddon = true }
                 else
                     local d = data[name]
-                    m = { name = name, class = token, level = UnitLevel(unit), hasAddon = d ~= nil }
+                    m = { name = name, class = token, level = lvl or 0, hasAddon = d ~= nil }
                     if d then
                         m.class = token or d.class
                         m.xp, m.money, m.talents = d.xp, d.money, d.talents
@@ -1081,14 +1097,15 @@ local function OnAddonMessage(prefix, text, channel, sender)
         if a then ShowAlert(a, b) end
     elseif cmd == "K" then
         -- fusion d'une entrée KOS reçue (on garde les valeurs les plus hautes)
+        -- format envoyé : K^name^class^level^race^kills^attacks
         if a and a ~= "" and a ~= me then
             local en = KOSEntry(a)
             if b and b ~= "" then en.class = b end
-            if e and e ~= "" then en.race = e end
+            if d and d ~= "" then en.race = d end
             local lvl = tonumber(c)
             if lvl and lvl > 0 and lvl > (en.level or 0) then en.level = lvl end
-            en.kills = math.max(en.kills or 0, tonumber(f) or 0)
-            en.attacks = math.max(en.attacks or 0, tonumber(g) or 0)
+            en.kills = math.max(en.kills or 0, tonumber(e) or 0)
+            en.attacks = math.max(en.attacks or 0, tonumber(f) or 0)
             en.last = time()
             en.by = en.by or name
         end
@@ -1374,12 +1391,16 @@ local function SetScaleCommand(arg)
     Print("Taille de la fenêtre : " .. s)
 end
 
--- "jean" -> "Jean" (les noms de personnages commencent par une majuscule)
+-- "ayk kim" -> "Ayk Kim" (chaque mot commence par une majuscule, comme les noms Forever)
 local function NormalizeName(n)
     n = n and n:match("^%s*(.-)%s*$")
     if not n or n == "" then return nil end
     if db.kos[n] then return n end
-    return n:sub(1, 1):upper() .. n:sub(2):lower()
+    local low = n:lower()
+    for k in pairs(db.kos) do
+        if k:lower() == low then return k end
+    end
+    return (n:gsub("(%S+)", function(w) return w:sub(1, 1):upper() .. w:sub(2):lower() end))
 end
 
 local function KOSCommand(args)
@@ -1405,8 +1426,9 @@ local function KOSCommand(args)
     elseif sub == "add" or sub == "ajouter" then
         local name, unit = NormalizeName(arg), nil
         if not name then
-            if UnitExists("target") and UnitIsPlayer("target") then
-                name, unit = ShortName(UnitName("target")), "target"
+            local tname = UnitExists("target") and UnitIsPlayer("target") and Open(UnitName("target"))
+            if type(tname) == "string" and tname ~= "" then
+                name, unit = ShortName(tname), "target"
             else
                 Print("Usage : /outlaw kos add <nom>  (ou ciblez un joueur)")
                 return
@@ -1415,9 +1437,10 @@ local function KOSCommand(args)
         local e = KOSEntry(name)
         e.last = time()
         if unit then
-            FillFromGUID(e, UnitGUID(unit))
-            local lvl = UnitLevel(unit)
-            if lvl and lvl > 0 then e.level = lvl end
+            local tguid = Open(UnitGUID(unit))
+            if tguid then FillFromGUID(e, tguid) end
+            local lvl = Open(UnitLevel(unit))
+            if type(lvl) == "number" and lvl > 0 then e.level = lvl end
             e.zone = CurrentSubZone()
         end
         Print("|cffb048f8" .. name .. "|r ajouté à l'avis de recherche.")

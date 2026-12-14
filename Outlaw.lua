@@ -32,6 +32,10 @@ local LOW_HP       = 0.30   -- seuil d'alerte PV bas
 local KOS_MAX      = 100    -- taille max de la liste KOS
 local KOS_SYNC_MAX = 15     -- entrées KOS envoyées à un nouveau membre
 local KILLER_WINDOW = 15    -- un ennemi qui nous a frappés < 15 s avant la mort = tueur
+-- A member is called "No Outlaw" only after this long without a single message.
+-- Peers answer a roster change after 1.5 s (status) and 2 s (supplies), plus < 1 s
+-- of addon-message latency: 10 s is a 3x margin, and the same 10 s as readyAt.
+local NO_ADDON_GRACE = 10
 
 local MAX_ROWS = 5
 local WIDTH    = 370
@@ -62,6 +66,23 @@ local SOUND_LOWHP = (SOUNDKIT and SOUNDKIT.TELL_MESSAGE) or 3081
 
 local BACKDROP_TPL = BackdropTemplateMixin and "BackdropTemplate" or nil
 
+-- Strings added since 1.1.2. The rest of the addon is French on every client;
+-- these follow the client: English on enUS/enGB, French everywhere else.
+local STRINGS = {
+    frFR = {
+        noAddon = "Pas d'Outlaw",
+        noAddonNotice = "Sans Outlaw : %s. Or, zone, ressources et quêtes ne s'affichent que pour les membres qui ont l'addon.",
+    },
+    enUS = {
+        noAddon = "No Outlaw",
+        noAddonNotice = "No Outlaw: %s. Gold, zone, supplies and quests show only for members who have the addon.",
+    },
+}
+STRINGS.enGB = STRINGS.enUS
+local T = STRINGS[GetLocale and GetLocale() or ""] or STRINGS.frFR
+-- poor-quality grey #9d9d9d: about 7:1 on the window's near-black backdrop
+local NO_ADDON_TAG = "|cff9d9d9d" .. T.noAddon .. "|r"
+
 -------------------------------------------------------------------------------
 -- État
 -------------------------------------------------------------------------------
@@ -79,6 +100,8 @@ local testMode = false
 local lastQuestSig, lastResSig = "", ""
 local lastGroupSize = 0
 local mainFrame, banner, rows = nil, nil, {}
+local silentSince = {}         -- name -> GetTime() since which nothing came from this member
+local noAddonNoticed = false   -- the "each member needs Outlaw" line, once per session
 
 -- Données factices pour /outlaw test
 local TEST_MEMBERS = {
@@ -99,6 +122,7 @@ local TEST_MEMBERS = {
       hp = 0, dead = true, sub = "Collines de la Moisson", zone = "Marche de l'Ouest",
       res = { food = 9, drink = 11, ammo = -1, shards = 1, dura = 90 },
       quests = { { title = "Les Défias", objs = { "Bandit défias tué : 2/10" } } } },
+    { name = "Grum", class = "PRIEST", level = 12, hasAddon = false, noAddon = true, hp = 0.95 },
 }
 
 -------------------------------------------------------------------------------
@@ -597,6 +621,12 @@ local function GetMembers()
                     local d = data[name]
                     m = { name = name, class = token, level = lvl or 0, hasAddon = d ~= nil }
                     if d then
+                        silentSince[name] = nil
+                    else
+                        silentSince[name] = silentSince[name] or GetTime()
+                        m.noAddon = GetTime() - silentSince[name] >= NO_ADDON_GRACE
+                    end
+                    if d then
                         m.class = token or d.class
                         m.xp, m.money, m.talents = d.xp, d.money, d.talents
                         m.deaths, m.quests, m.res = d.deaths, d.quests, d.res
@@ -632,6 +662,9 @@ local function RebuildGroupCache()
     for name in pairs(data) do
         if not present[name] then data[name], lowHP[name], resWarned[name] = nil, nil, nil end
     end
+    for name in pairs(silentSince) do
+        if not present[name] then silentSince[name] = nil end
+    end
 end
 
 -- Alerte quand un membre passe sous le seuil de PV
@@ -663,6 +696,7 @@ local function UpdateUI()
     if not mainFrame then return end
     local members = GetMembers()
     local n = math.min(#members, MAX_ROWS)
+    local silent = {}
 
     for i = 1, MAX_ROWS do
         local row, m = rows[i], members[i]
@@ -672,9 +706,14 @@ local function UpdateUI()
             row.name:SetText("|c" .. hex .. m.name .. "|r |c" .. hex .. "(" .. ClassName(m.class) .. ")|r")
 
             local lvl = m.level and m.level > 0 and m.level or "?"
-            row.level:SetText("Lvl " .. lvl .. " - " .. (m.xp and (m.xp .. "%") or "?"))
-
-            row.gold:SetText(m.money and FormatMoney(m.money) or "|cff808080Or : ?|r")
+            if m.hasAddon then
+                row.level:SetText("Lvl " .. lvl .. " - " .. (m.xp and (m.xp .. "%") or "?"))
+                row.gold:SetText(m.money and FormatMoney(m.money) or "|cff808080Or : ?|r")
+            else
+                -- level is native (UnitLevel); XP, gold and the rest only come from Outlaw
+                row.level:SetText("Lvl " .. lvl)
+                row.gold:SetText("")
+            end
 
             if m.talents and m.talents > 0 then
                 row.talent:SetText("|cff00ff00[+" .. m.talents .. (m.talents > 1 and " Talents]" or " Talent]") .. "|r")
@@ -682,14 +721,19 @@ local function UpdateUI()
                 row.talent:SetText("")
             end
 
-            row.deaths:SetText(ICON_SKULL .. " " .. (m.deaths or "-"))
+            row.deaths:SetText(m.hasAddon and (ICON_SKULL .. " " .. (m.deaths or "-")) or "")
 
-            -- Ressources basses
-            local warnings = GetResourceWarnings(m.res)
-            local parts = {}
-            for _, w in ipairs(warnings) do parts[#parts + 1] = w[2] end
-            row.warn:SetText(#parts > 0 and ("|cffff8000" .. table.concat(parts, " / ") .. "|r") or "")
-            if m.res then AnnounceResources(m.name, warnings) end
+            -- Ressources basses ; sans Outlaw, rien ne dit "tout va bien" : l'étiquette grise
+            if not m.hasAddon then
+                row.warn:SetText(m.noAddon and NO_ADDON_TAG or "")
+                if m.noAddon then silent[#silent + 1] = m.name end
+            else
+                local warnings = GetResourceWarnings(m.res)
+                local parts = {}
+                for _, w in ipairs(warnings) do parts[#parts + 1] = w[2] end
+                row.warn:SetText(#parts > 0 and ("|cffff8000" .. table.concat(parts, " / ") .. "|r") or "")
+                if m.res then AnnounceResources(m.name, warnings) end
+            end
 
             -- Barre de vie
             local bar = row.hp
@@ -720,13 +764,22 @@ local function UpdateUI()
             end
 
             -- Sous-zone
-            row.zone:SetText(m.sub and m.sub ~= "" and ("|cffa0c8ff" .. m.sub .. "|r") or "|cff808080Zone : ?|r")
+            if not m.hasAddon then
+                row.zone:SetText("")
+            else
+                row.zone:SetText(m.sub and m.sub ~= "" and ("|cffa0c8ff" .. m.sub .. "|r") or "|cff808080Zone : ?|r")
+            end
 
             row:SetShown(not db.collapsed)
         else
             row.member = nil
             row:Hide()
         end
+    end
+
+    if #silent > 0 and not noAddonNoticed then
+        noAddonNoticed = true
+        Print("|cff9d9d9d" .. string.format(T.noAddonNotice, table.concat(silent, ", ")) .. "|r")
     end
 
     if db.collapsed then

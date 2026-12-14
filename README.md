@@ -17,6 +17,7 @@ Une ligne par membre :
 - **Compteur de morts**, partagé avec le groupe.
 - **Barre de vie** (même pour un membre sans l'addon) et **sous-zone**. La ligne passe au rouge sous 30 % de PV, avec une alerte.
 - **Ressources basses** en orange : nourriture, eau (classes à mana), munitions (chasseur), éclats d'âme (démoniste), durabilité.
+- **`Pas d'Outlaw`** en gris (`No Outlaw` sur un client anglais) quand un membre n'a rien envoyé depuis 10 s : sans l'addon, ni or, ni zone, ni ressources, ni quêtes. Une ligne dans le chat le rappelle une fois par session.
 
 Au survol d'un membre : sa zone, ses PV, ses ressources et l'avancement de ses quêtes suivies (`Tête de gnoll : 4/6`, en vert quand c'est fini).
 
@@ -33,7 +34,7 @@ Le client WoW Forever réserve le journal de combat à Blizzard. Outlaw ne l'uti
 
 - `/outlaw` : afficher ou masquer la fenêtre.
 - `/outlaw reset` : recentrer la fenêtre.
-- `/outlaw test` : groupe simulé de 4 joueurs et alerte PvP, pour tester seul (retaper pour quitter).
+- `/outlaw test` : groupe simulé de 5 joueurs, dont un sans Outlaw, et alerte PvP, pour tester seul (retaper pour quitter).
 - `/outlaw resetdeaths` : remettre les compteurs de morts du groupe à zéro.
 - `/outlaw kos` : la liste ; `/outlaw kos add [nom]` (sans nom : la cible), `/outlaw kos del <nom>`, `/outlaw kos clear`.
 - `/outlaw splash` : revoir l'image d'accueil.
@@ -50,5 +51,6 @@ Lancé dans WoW Forever (1.0) ; la 1.1 est vérifiée hors du jeu avec Lua 5.1 e
 
 ## Versions
 
+- **1.1.2** : un membre sans Outlaw est marqué `Pas d'Outlaw` au lieu de « Or : ? » et « Zone : ? », qui laissaient croire que tout allait bien ; rappel unique dans le chat.
 - **1.1** : API Retail du client WoW Forever (objets, sorts, journal de quêtes), une erreur n'arrête plus le reste ; fenêtre masquée en solo ; image d'accueil au premier groupe ; fenêtre 25 % plus grande et crâne plus gros ; barre de vie même quand les PV sont secrets ; `/outlaw taille`, `/outlaw debug`.
 - **1.0** : première version.

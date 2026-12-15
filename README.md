@@ -39,6 +39,7 @@ Le client WoW Forever réserve le journal de combat à Blizzard. Outlaw ne l'uti
 - `/outlaw kos` : la liste ; `/outlaw kos add [nom]` (sans nom : la cible), `/outlaw kos del <nom>`, `/outlaw kos clear`.
 - `/outlaw splash` : revoir l'image d'accueil.
 - `/outlaw taille <0.8-2>` : taille de la fenêtre.
+- `/outlaw muet` (ou `mute`) : coupe les sons d'alerte (les bandeaux restent), retaper pour les rétablir.
 - `/outlaw debug` : ce que l'addon voit (API du client, messages envoyés et reçus, qui a Outlaw dans le groupe, dernière erreur). À taper quand un membre ne reçoit pas les infos.
 
 La première fois que tu es en groupe, une image d'accueil s'affiche : double-cliquer dessus pour continuer. Elle ne revient plus ensuite (jamais en solo). Après avoir installé l'addon, redémarrer complètement le jeu (pas `/reload`) pour que l'image se charge.

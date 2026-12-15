@@ -23,6 +23,9 @@
     KS^nom^sous-zone                           joueur KOS repéré
 ------------------------------------------------------------------------------]]
 
+local _, ns = ...
+local L = ns.L   -- locale table (Locales.lua)
+
 local PREFIX       = "OUTLAW"
 local CHANNEL      = "PARTY"
 local ALERT_CD     = 15     -- anti-spam d'alerte PvP par joueur (s)
@@ -46,11 +49,11 @@ local UNITS    = { "player", "party1", "party2", "party3", "party4" }
 -- Seuils des ressources (en dessous = avertissement)
 local LOW_RES = { food = 5, drink = 5, ammo = 200, shards = 2, dura = 25 }
 local RES_INFO = {   -- clé, libellé court (ligne), libellé long (info-bulle), suffixe
-    { "food",   "Nour.",  "Nourriture",   "" },
-    { "drink",  "Eau",    "Eau",          "" },
-    { "ammo",   "Munit.", "Munitions",    "" },
-    { "shards", "Éclats", "Éclats d'âme", "" },
-    { "dura",   "Dura",   "Durabilité",   "%" },
+    { "food",   L.res_food_s,   L.res_food_l,   "" },
+    { "drink",  L.res_drink_s,  L.res_drink_l,  "" },
+    { "ammo",   L.res_ammo_s,   L.res_ammo_l,   "" },
+    { "shards", L.res_shards_s, L.res_shards_l, "" },
+    { "dura",   L.res_dura_s,   L.res_dura_l,   "%" },
 }
 
 local floor = math.floor
@@ -66,22 +69,8 @@ local SOUND_LOWHP = (SOUNDKIT and SOUNDKIT.TELL_MESSAGE) or 3081
 
 local BACKDROP_TPL = BackdropTemplateMixin and "BackdropTemplate" or nil
 
--- Strings added since 1.1.2. The rest of the addon is French on every client;
--- these follow the client: English on enUS/enGB, French everywhere else.
-local STRINGS = {
-    frFR = {
-        noAddon = "Pas d'Outlaw",
-        noAddonNotice = "Sans Outlaw : %s. Or, zone, ressources et quêtes ne s'affichent que pour les membres qui ont l'addon.",
-    },
-    enUS = {
-        noAddon = "No Outlaw",
-        noAddonNotice = "No Outlaw: %s. Gold, zone, supplies and quests show only for members who have the addon.",
-    },
-}
-STRINGS.enGB = STRINGS.enUS
-local T = STRINGS[GetLocale and GetLocale() or ""] or STRINGS.frFR
 -- poor-quality grey #9d9d9d: about 7:1 on the window's near-black backdrop
-local NO_ADDON_TAG = "|cff9d9d9d" .. T.noAddon .. "|r"
+local NO_ADDON_TAG = "|cff9d9d9d" .. L.noAddon .. "|r"
 
 -------------------------------------------------------------------------------
 -- État
@@ -219,12 +208,15 @@ end
 local function ShowBanner(text, r, g, b, sound)
     if banner then
         banner.text:SetText(text)
+        -- a long line wraps: grow the banner with it instead of spilling out of the frame
+        local th = banner.text.GetStringHeight and banner.text:GetStringHeight()
+        banner:SetHeight(math.max(24, (type(th) == "number" and th or 0) + 12))
         banner:SetBackdropColor(r, g, b, 0.95)
         banner.timeLeft = 8
         banner:SetAlpha(1)
         banner:Show()
     end
-    pcall(PlaySound, sound or SOUND_ALERT)
+    if not (db and db.mute) then pcall(PlaySound, sound or SOUND_ALERT) end
 end
 
 -------------------------------------------------------------------------------
@@ -282,6 +274,8 @@ local function GetSlotItem(bag, slot)
     return id, count
 end
 
+local NO_MANA_CLASS = { WARRIOR = true, ROGUE = true }   -- every other Classic class has a mana bar
+
 local function CollectMyResources()
     local food, drink = 0, 0
     for bag = 0, NUM_BAG_SLOTS or 4 do
@@ -296,8 +290,9 @@ local function CollectMyResources()
     end
 
     local _, class = UnitClass("player")
-    -- l'eau ne compte que pour les classes à mana
-    if UnitPowerType("player") ~= 0 then drink = -1 end
+    -- l'eau ne compte que pour les classes à mana. Par la classe, pas par le type de
+    -- puissance : un druide en ours (rage) ou en chat (énergie) garde l'avertissement.
+    if NO_MANA_CLASS[class] then drink = -1 end
 
     -- munitions : chasseurs uniquement (emplacement 0 = munitions)
     local ammo = -1
@@ -346,8 +341,8 @@ local function AnnounceResources(name, warnings)
     end
     resWarned[name] = now
     if #fresh > 0 then
-        local who = (name == me) and "Vous" or name
-        Print("|cffff8000Ressources basses|r - " .. who .. " : " .. table.concat(fresh, ", "))
+        local who = (name == me) and L.you or name
+        Print(string.format(L.resLowLine, who, table.concat(fresh, ", ")))
     end
 end
 
@@ -447,13 +442,26 @@ local function CollectMyQuests()
     return out
 end
 
+-- Cut to at most `max` bytes without splitting a multi-byte character: a half
+-- character is invalid UTF-8 and shows as garbage on the receiving client.
+local function CutUTF8(str, max)
+    if #str <= max then return str end
+    local cut = max
+    -- the byte after the cut is a continuation (10xxxxxx): we are inside a character
+    while cut > 0 do
+        local b = str:byte(cut + 1)
+        if b and b >= 0x80 and b < 0xC0 then cut = cut - 1 else break end
+    end
+    return str:sub(1, cut)
+end
+
 local function BroadcastQuests(force)
     selfQuests = CollectMyQuests()
     local lines = {}
     for _, q in ipairs(selfQuests) do
         local objs = {}
         for _, o in ipairs(q.objs) do objs[#objs + 1] = Clean(o) end
-        lines[#lines + 1] = strsub("Q^" .. Clean(q.title) .. "^" .. table.concat(objs, "~"), 1, 250)
+        lines[#lines + 1] = CutUTF8("Q^" .. Clean(q.title) .. "^" .. table.concat(objs, "~"), 250)
     end
     local sig = table.concat(lines, "\n")
     if not force and sig == lastQuestSig then return end
@@ -472,7 +480,7 @@ local function Safe(fn, ...)
         diag.lastError = tostring(err)
         if not diag.warned then
             diag.warned = true
-            Print("|cffff4040Erreur interne|r : " .. tostring(err) .. " (/outlaw debug)")
+            Print("|cffff4040" .. L.internalError .. "|r : " .. tostring(err) .. " (/outlaw debug)")
         end
     end
     return ok
@@ -550,7 +558,7 @@ local function RecordEnemy(guid, rawName, killed)
     end
     e.last, e.zone = now, CurrentSubZone()
     kosCD[name] = GetTime()   -- pas d'alerte "repéré" pour un ennemi qu'on combat déjà
-    if isNew then Print("|cffb048f8" .. name .. "|r ajouté à l'avis de recherche.") end
+    if isNew then Print(string.format(L.kosAdded, name)) end
     if changed then SendKOS(name) end
 end
 
@@ -573,11 +581,9 @@ local function CheckKOS(name, unit, reporter, reportZone)
 
     local desc = "|c" .. ClassHex(e.class) .. name .. "|r"
     if e.level and e.level > 0 then desc = desc .. " (" .. e.level .. ")" end
-    local by = reporter and (" par " .. reporter) or ""
-    ShowBanner(ICON_SKULL .. " AVIS DE RECHERCHE : " .. name .. " repéré" .. by .. " à " .. zone .. " !",
-        0.35, 0.05, 0.45, SOUND_ALERT)
-    Print("|cffb048f8AVIS DE RECHERCHE|r : " .. desc .. " repéré" .. by .. " à " .. zone ..
-        " (a tué " .. (e.kills or 0) .. " fois, attaqué " .. (e.attacks or 0) .. " fois)")
+    local by = reporter and string.format(L.kosBy, reporter) or ""
+    ShowBanner(ICON_SKULL .. " " .. string.format(L.kosBanner, name, by, zone), 0.35, 0.05, 0.45, SOUND_ALERT)
+    Print("|cffb048f8" .. L.kosLabel .. "|r : " .. string.format(L.kosChat, desc, by, zone, e.kills or 0, e.attacks or 0))
     if not reporter then Send("KS^" .. Clean(name) .. "^" .. Clean(zone)) end
 end
 
@@ -682,7 +688,7 @@ local function CheckHealth(unit)
         local now = GetTime()
         if not lowHPCD[name] or now - lowHPCD[name] >= LOWHP_CD then
             lowHPCD[name] = now
-            ShowBanner(name .. " à " .. floor(pct * 100) .. "% PV !", 0.55, 0.28, 0.0, SOUND_LOWHP)
+            ShowBanner(string.format(L.lowHP, name, floor(pct * 100)), 0.55, 0.28, 0.0, SOUND_LOWHP)
         end
     elseif pct >= LOW_HP + 0.10 then
         lowHP[name] = nil   -- hystérésis pour éviter les alertes en boucle
@@ -707,16 +713,16 @@ local function UpdateUI()
 
             local lvl = m.level and m.level > 0 and m.level or "?"
             if m.hasAddon then
-                row.level:SetText("Lvl " .. lvl .. " - " .. (m.xp and (m.xp .. "%") or "?"))
-                row.gold:SetText(m.money and FormatMoney(m.money) or "|cff808080Or : ?|r")
+                row.level:SetText(L.lvl .. " " .. lvl .. " - " .. (m.xp and (m.xp .. "%") or "?"))
+                row.gold:SetText(m.money and FormatMoney(m.money) or "|cff808080" .. L.goldUnknown .. "|r")
             else
                 -- level is native (UnitLevel); XP, gold and the rest only come from Outlaw
-                row.level:SetText("Lvl " .. lvl)
+                row.level:SetText(L.lvl .. " " .. lvl)
                 row.gold:SetText("")
             end
 
             if m.talents and m.talents > 0 then
-                row.talent:SetText("|cff00ff00[+" .. m.talents .. (m.talents > 1 and " Talents]" or " Talent]") .. "|r")
+                row.talent:SetText("|cff00ff00" .. string.format(m.talents > 1 and L.talentMany or L.talentOne, m.talents) .. "|r")
             else
                 row.talent:SetText("")
             end
@@ -739,9 +745,9 @@ local function UpdateUI()
             local bar = row.hp
             bar:SetMinMaxValues(0, 1)
             if m.offline then
-                bar:SetValue(0); bar.text:SetText("|cff808080Hors ligne|r")
+                bar:SetValue(0); bar.text:SetText("|cff808080" .. L.offline .. "|r")
             elseif m.dead then
-                bar:SetValue(0); bar.text:SetText("|cffff2020MORT|r")
+                bar:SetValue(0); bar.text:SetText("|cffff2020" .. L.dead .. "|r")
             elseif m.hp then
                 bar:SetValue(m.hp)
                 bar.text:SetText(floor(m.hp * 100) .. "%")
@@ -767,7 +773,7 @@ local function UpdateUI()
             if not m.hasAddon then
                 row.zone:SetText("")
             else
-                row.zone:SetText(m.sub and m.sub ~= "" and ("|cffa0c8ff" .. m.sub .. "|r") or "|cff808080Zone : ?|r")
+                row.zone:SetText(m.sub and m.sub ~= "" and ("|cffa0c8ff" .. m.sub .. "|r") or "|cff808080" .. L.zoneUnknown .. "|r")
             end
 
             row:SetShown(not db.collapsed)
@@ -779,7 +785,7 @@ local function UpdateUI()
 
     if #silent > 0 and not noAddonNoticed then
         noAddonNoticed = true
-        Print("|cff9d9d9d" .. string.format(T.noAddonNotice, table.concat(silent, ", ")) .. "|r")
+        Print("|cff9d9d9d" .. string.format(L.noAddonNotice, table.concat(silent, ", ")) .. "|r")
     end
 
     if db.collapsed then
@@ -800,21 +806,21 @@ local function ShowTooltip(row)
     if m.sub then
         local where = m.sub
         if m.zone and m.zone ~= "" and m.zone ~= m.sub then where = where .. " (" .. m.zone .. ")" end
-        GameTooltip:AddLine("Zone : " .. where, 0.63, 0.78, 1)
+        GameTooltip:AddLine(string.format(L.tipZone, where), 0.63, 0.78, 1)
     end
     if m.hpCur and m.hpMax and m.hpMax > 0 then
-        GameTooltip:AddLine("PV : " .. m.hpCur .. " / " .. m.hpMax, 0.8, 0.8, 0.8)
+        GameTooltip:AddLine(string.format(L.tipHP, m.hpCur, m.hpMax), 0.8, 0.8, 0.8)
     end
 
     if not m.hasAddon then
-        GameTooltip:AddLine("Outlaw non détecté chez ce joueur.", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine(L.tipNoAddon, 0.6, 0.6, 0.6)
         GameTooltip:Show()
         return
     end
 
     if m.res then
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Ressources", 1, 0.82, 0)
+        GameTooltip:AddLine(L.tipRes, 1, 0.82, 0)
         for _, info in ipairs(RES_INFO) do
             local key, long, suffix = info[1], info[3], info[4]
             local v = m.res[key]
@@ -830,7 +836,7 @@ local function ShowTooltip(row)
 
     GameTooltip:AddLine(" ")
     if not m.quests or #m.quests == 0 then
-        GameTooltip:AddLine("Aucune quête suivie.", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine(L.tipNoQuests, 0.6, 0.6, 0.6)
     else
         for _, q in ipairs(m.quests) do
             GameTooltip:AddLine(q.title, 1, 0.82, 0)
@@ -899,14 +905,23 @@ local function CreateRow(i)
 end
 
 -- Alerte JcJ (cooldown par joueur)
+-- Battlegrounds and arenas are PvP all the time: an alert on every fight would be a flood
+local function InPvPInstance()
+    if not IsInInstance then return false end
+    local _, kind = IsInInstance()
+    return kind == "pvp" or kind == "arena"
+end
+
 local function ShowAlert(name, zone, bypassCD)
+    if not bypassCD and InPvPInstance() then return false end
     local now = GetTime()
     if not bypassCD and alertCD[name] and now - alertCD[name] < ALERT_CD then return false end
     alertCD[name] = now
 
-    zone = (zone and zone ~= "") and zone or "zone inconnue"
-    ShowBanner(ICON_SWORD .. " ALERTE PVP : " .. name .. " en combat à " .. zone .. " !", 0.45, 0.02, 0.02, SOUND_ALERT)
-    Print("|cffff4040ALERTE PVP : " .. name .. " en combat à " .. zone .. " !|r")
+    zone = (zone and zone ~= "") and zone or L.unknownZone
+    local line = string.format(L.pvpBanner, name, zone)
+    ShowBanner(ICON_SWORD .. " " .. line, 0.45, 0.02, 0.02, SOUND_ALERT)
+    Print("|cffff4040" .. line .. "|r")
     return true
 end
 
@@ -946,11 +961,11 @@ local function CreateUI()
     -- En-tête
     local title = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("TOPLEFT", 10, -9)
-    title:SetText("Escouade Outlaw")
+    title:SetText(L.title)
 
     local credit = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     credit:SetPoint("LEFT", title, "RIGHT", 6, -1)
-    credit:SetText("Dev par Ludus")
+    credit:SetText(L.credit)
 
     local collapse = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
     collapse:SetSize(20, 18)
@@ -969,14 +984,14 @@ local function CreateUI()
     close:SetText("X")
     close:SetScript("OnClick", function()
         mainFrame:Hide()
-        Print("Fenêtre masquée. /outlaw pour la réafficher.")
+        Print(L.hidden)
     end)
     mainFrame.close = close
 
     local share = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
     share:SetSize(100, 18)
     share:SetPoint("RIGHT", collapse, "LEFT", -4, 0)
-    share:SetText("Partager Quêtes")
+    share:SetText(L.share)
     share:SetScript("OnClick", function() ShareAllQuests() end)
     mainFrame.share = share
 
@@ -988,6 +1003,7 @@ local function CreateUI()
     banner:SetScale(db.scale or DEFAULT_SCALE)
     banner:SetPoint("BOTTOMLEFT", mainFrame, "TOPLEFT", 0, 2)
     banner:SetFrameStrata("HIGH")
+    banner:SetClampedToScreen(true)   -- near the top edge the banner would sit off-screen
     banner:SetBackdrop({
         bgFile   = "Interface\\Buttons\\WHITE8X8",
         edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -998,7 +1014,7 @@ local function CreateUI()
     banner:SetBackdropBorderColor(1, 0.2, 0.2, 1)
     banner.text = banner:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     banner.text:SetPoint("CENTER")
-    banner.text:SetWidth(WIDTH - 10)
+    banner.text:SetWidth(WIDTH - 16)
     banner.text:SetTextColor(1, 0.9, 0.9)
     banner.timeLeft = 0
     banner:SetScript("OnUpdate", function(self, elapsed)
@@ -1050,18 +1066,23 @@ local function ShowSplash()
 
         local hint = splash:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         hint:SetPoint("BOTTOM", splash, "BOTTOM", 0, 8)
-        hint:SetText("Double-cliquez sur l'image pour continuer")
+        hint:SetText(L.splashHint)
 
         local credit = splash:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         credit:SetPoint("BOTTOMRIGHT", splash, "BOTTOMRIGHT", -10, 9)
-        credit:SetText("Dev par Ludus")
+        credit:SetText(L.credit)
 
         splash:RegisterForClicks("LeftButtonUp")
-        splash:SetScript("OnDoubleClick", function(self)
-            self:Hide()
+        -- Every way out (X, Esc, double-click) ends in OnHide, so the flag is set once
+        splash:SetScript("OnHide", function()
             db.splashSeen = true          -- ne sera plus affiché automatiquement
             if mainFrame then mainFrame:Show() end
         end)
+        splash:SetScript("OnDoubleClick", function(self) self:Hide() end)
+        local x = CreateFrame("Button", nil, splash, "UIPanelCloseButton")
+        x:SetPoint("TOPRIGHT", splash, "TOPRIGHT", -2, -2)
+        x:SetScript("OnClick", function() splash:Hide() end)
+        if UISpecialFrames then table.insert(UISpecialFrames, "OutlawSplash") end   -- Esc closes it
     end
     splash:Show()
 end
@@ -1074,7 +1095,7 @@ local function PushSpaced(list, push)
     for k, item in ipairs(list) do
         C_Timer.After((k - 1) * 0.6, function()
             Safe(push, item)
-            if k == #list then Print(#list .. " quête(s) partagée(s) avec le groupe.") end
+            if k == #list then Print(string.format(L.shared, #list)) end
         end)
     end
 end
@@ -1088,7 +1109,7 @@ local function ShareRetail()
             pushable[#pushable + 1] = info.questID
         end
     end
-    if #pushable == 0 then Print("0 quête partageable."); return end
+    if #pushable == 0 then Print(L.noneShareable); return end
     local selected = QL.GetSelectedQuest and QL.GetSelectedQuest()
     PushSpaced(pushable, function(qid)
         QL.SetSelectedQuest(qid)
@@ -1098,14 +1119,14 @@ local function ShareRetail()
 end
 
 ShareAllQuests = function()
-    if testMode then Print("Mode test : partage désactivé."); return end
-    if not IsInGroup() then Print("Vous n'êtes pas dans un groupe."); return end
-    if not QuestLogPushQuest then Print("Ce client ne permet pas de partager les quêtes."); return end
+    if testMode then Print(L.shareTest); return end
+    if not IsInGroup() then Print(L.shareNoGroup); return end
+    if not QuestLogPushQuest then Print(L.shareNoSupport); return end
     if QL and QL.GetInfo and QL.IsPushableQuest and QL.SetSelectedQuest then
         Safe(ShareRetail)
         return
     end
-    Print("Ce client ne permet pas de partager les quêtes.")
+    Print(L.shareNoSupport)
 end
 
 -------------------------------------------------------------------------------
@@ -1145,7 +1166,7 @@ local function OnAddonMessage(prefix, text, channel, sender)
     elseif cmd == "RD" then
         db.deaths[me] = 0
         ScheduleStatus()
-        Print(name .. " a remis les compteurs de morts à zéro.")
+        Print(string.format(L.deathsRecv, name))
     elseif cmd == "PVP" then
         if a then ShowAlert(a, b) end
     elseif cmd == "K" then
@@ -1280,6 +1301,10 @@ function handlers.ADDON_LOADED(addon)
         RegisterAddonMessagePrefix(PREFIX)
     end
     CreateUI()
+    if not db.hinted then   -- one line, the first time ever: what this is and how to reach it
+        db.hinted = true
+        C_Timer.After(5, function() Print(L.hello) end)
+    end
     mainFrame:Hide()   -- affichée par FollowGroup dès qu'on est en groupe
     -- détection JcJ et avis de recherche ; une erreur ne doit pas spammer toutes les 0,5 s
     C_Timer.NewTicker(0.5, function() Safe(ScanEnemies) end)
@@ -1337,7 +1362,7 @@ function handlers.PLAYER_DEAD()
         local killer = ShortName(lastAttacker.name)
         entry.killer = killer
         RecordEnemy(lastAttacker.guid, lastAttacker.name, true)
-        Print("Tué par |cffb048f8" .. (killer or "?") .. "|r. Ajouté à l'avis de recherche.")
+        Print(string.format(L.killedBy, killer or "?"))
     end
     lastAttacker = nil
 
@@ -1401,19 +1426,19 @@ local function ResetDeaths()
         Send("RD")
         BroadcastStatus()
     end
-    Print("Compteurs de morts remis à zéro.")
+    Print(L.deathsReset)
     UpdateUI()
 end
 
 local function ToggleTest()
     testMode = not testMode
     if testMode then
-        Print("Mode test activé (groupe simulé). Retapez /outlaw test pour quitter.")
+        Print(L.testOn)
         mainFrame:Show()
         UpdateUI()
         ShowAlert("Aldric", "Mine de Goldshire", true)
     else
-        Print("Mode test désactivé.")
+        Print(L.testOff)
         banner:Hide()
         RebuildGroupCache()
         wasInGroup = nil
@@ -1446,13 +1471,13 @@ end
 local function SetScaleCommand(arg)
     local s = tonumber(((arg or ""):gsub(",", ".")))
     if not s or s < 0.8 or s > 2 then
-        Print("Usage : /outlaw taille 0.8 à 2 (actuelle : " .. (db.scale or DEFAULT_SCALE) .. ")")
+        Print(string.format(L.scaleUsage, db.scale or DEFAULT_SCALE))
         return
     end
     db.scale = s
     mainFrame:SetScale(s)
     banner:SetScale(s)
-    Print("Taille de la fenêtre : " .. s)
+    Print(string.format(L.scaleSet, s))
 end
 
 -- "ayk kim" -> "Ayk Kim" (chaque mot commence par une majuscule, comme les noms Forever)
@@ -1474,18 +1499,18 @@ local function KOSCommand(args)
     if sub == "" or sub == "list" or sub == "liste" then
         local list = {}
         for name, e in pairs(db.kos) do list[#list + 1] = { name = name, e = e } end
-        if #list == 0 then Print("Avis de recherche vide."); return end
+        if #list == 0 then Print(L.kosEmpty); return end
         table.sort(list, function(x, y) return (x.e.last or 0) > (y.e.last or 0) end)
-        Print("|cffb048f8Avis de recherche|r (" .. #list .. ") :")
+        Print(string.format(L.kosHeader, #list))
         for i = 1, math.min(#list, 20) do
             local name, e = list[i].name, list[i].e
             local lvl = (e.level and e.level > 0) and (" " .. e.level) or ""
             local when = e.last and date("%d/%m %H:%M", e.last) or "?"
-            DEFAULT_CHAT_FRAME:AddMessage(string.format("  |c%s%s|r (%s%s) - tué %dx, attaqué %dx - %s, %s",
+            DEFAULT_CHAT_FRAME:AddMessage(string.format(L.kosLine,
                 ClassHex(e.class), name, ClassName(e.class), lvl, e.kills or 0, e.attacks or 0,
                 e.zone or "?", when))
         end
-        if #list > 20 then DEFAULT_CHAT_FRAME:AddMessage("  ... et " .. (#list - 20) .. " autre(s).") end
+        if #list > 20 then DEFAULT_CHAT_FRAME:AddMessage(string.format(L.kosMore, #list - 20)) end
 
     elseif sub == "add" or sub == "ajouter" then
         local name, unit = NormalizeName(arg), nil
@@ -1494,7 +1519,7 @@ local function KOSCommand(args)
             if type(tname) == "string" and tname ~= "" then
                 name, unit = ShortName(tname), "target"
             else
-                Print("Usage : /outlaw kos add <nom>  (ou ciblez un joueur)")
+                Print(L.kosAddUsage)
                 return
             end
         end
@@ -1507,24 +1532,24 @@ local function KOSCommand(args)
             if type(lvl) == "number" and lvl > 0 then e.level = lvl end
             e.zone = CurrentSubZone()
         end
-        Print("|cffb048f8" .. name .. "|r ajouté à l'avis de recherche.")
+        Print(string.format(L.kosAdded, name))
         SendKOS(name)
 
     elseif sub == "del" or sub == "suppr" or sub == "remove" then
         local name = NormalizeName(arg)
         if name and db.kos[name] then
             db.kos[name] = nil
-            Print(name .. " retiré de l'avis de recherche.")
+            Print(string.format(L.kosRemoved, name))
         else
-            Print("Joueur introuvable dans l'avis de recherche.")
+            Print(L.kosNotFound)
         end
 
     elseif sub == "clear" or sub == "vider" then
         wipe(db.kos)
-        Print("Avis de recherche vidé.")
+        Print(L.kosCleared)
 
     else
-        Print("Usage : /outlaw kos [liste | add <nom> | del <nom> | clear]")
+        Print(L.kosUsage)
     end
 end
 
@@ -1542,7 +1567,7 @@ SlashCmdList["OUTLAW"] = function(msg)
         mainFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
         db.point, db.relPoint, db.x, db.y = "CENTER", "CENTER", 0, 0
         mainFrame:Show()
-        Print("Fenêtre recentrée.")
+        Print(L.recentered)
     elseif cmd == "test" then
         ToggleTest()
     elseif cmd == "resetdeaths" then
@@ -1553,10 +1578,13 @@ SlashCmdList["OUTLAW"] = function(msg)
         ShowSplash()
     elseif cmd == "debug" then
         Debug()
+    elseif cmd == "mute" or cmd == "muet" then
+        db.mute = not db.mute
+        Print(db.mute and L.muteOn or L.muteOff)
     elseif cmd == "taille" or cmd == "scale" then
         SetScaleCommand(rest)
     else
-        Print("Commandes : /outlaw (afficher/masquer), reset, test, resetdeaths, kos [liste|add|del|clear], splash, taille <0.8-2>, debug")
-        Print("Dev par Ludus")
+        Print(L.help)
+        Print(L.credit)
     end
 end

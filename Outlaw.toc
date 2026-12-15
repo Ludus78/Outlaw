@@ -4,7 +4,7 @@
 ## Notes-frFR: Escouade Outlaw : niveau et XP, or, talents, morts, PV, zone, ressources et quêtes suivies de chaque membre du groupe ; partage de toutes les quêtes en un clic ; alertes JcJ sauvage et avis de recherche partagé. Dev par Ludus. /outlaw
 ## Author: Ludus
 ## X-Credits: Dev par Ludus
-## Version: 1.1.2
+## Version: 1.1.3
 ## IconTexture: Interface\Icons\INV_Sword_04
 ## SavedVariables: OutlawDB
 

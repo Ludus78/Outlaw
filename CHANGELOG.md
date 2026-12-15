@@ -2,6 +2,10 @@
 
 What each version changed, newest first.
 
+## 1.1.3
+
+- the PvP alert works in combat too: when the game hides the enemy's and its target's ids, the enemy is known by its name and the member attacked by comparing its target with each member.
+
 ## 1.1.2
 
 - a member without Outlaw said so, not "?"

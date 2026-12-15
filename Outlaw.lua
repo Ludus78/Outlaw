@@ -1216,17 +1216,28 @@ end
 local scanned = {}
 local function ExamineEnemy(unit, owner)
     if not IsEnemyPlayer(unit) then return end
-    local guid = Open(UnitGUID(unit))
+    local enemyName = ShortName(Open(UnitName(unit)))
+    -- En combat le jeu cache le GUID : l'ennemi est alors reconnu par son nom (l'alerte se taisait
+    -- justement pendant le combat).
+    local guid = Open(UnitGUID(unit)) or (enemyName and ("name:" .. enemyName))
     if not guid or scanned[guid] then return end
     scanned[guid] = true
 
-    local enemyName = ShortName(Open(UnitName(unit)))
     if not enemyName then return end
     CheckKOS(enemyName, unit)
     if not Open(UnitAffectingCombat(unit)) then return end
 
-    -- L'ennemi cible un membre du groupe : ce membre est attaqué
+    -- L'ennemi cible un membre du groupe : ce membre est attaqué. Par le GUID de sa cible, ou, caché
+    -- en combat, en comparant sa cible à chaque membre.
     local victim = groupGUIDs[Open(UnitGUID(unit .. "target")) or ""]
+    if not victim then
+        for _, member in ipairs({ "player", "party1", "party2", "party3", "party4" }) do
+            if UnitExists(member) and Open(UnitIsUnit(unit .. "target", member)) then
+                victim = Open(UnitName(member))
+                break
+            end
+        end
+    end
     if victim then
         OnEngaged(victim, guid, enemyName, true)
         return

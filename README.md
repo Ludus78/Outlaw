@@ -1,5 +1,7 @@
 # Outlaw
 
+[![Install on WowAddons.gg](https://wowaddons.gg/ludus/Outlaw/badge.svg)](https://wowaddons.gg/ludus/Outlaw)
+
 L'addon de l'escouade Outlaw pour WoW Forever (serveur RP-PvP). Dev par Ludus.
 
 Chaque membre du groupe qui a l'addon partage ses infos avec les autres (préfixe `OUTLAW`, canal groupe). Rien n'est codé en dur : ça marche avec les persos principaux, les rerolls ou un 5e invité.

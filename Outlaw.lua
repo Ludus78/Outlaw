@@ -44,6 +44,7 @@ local MAX_ROWS = 5
 local WIDTH    = 370
 local ROW_H    = 44
 local HEAD_H   = 28
+local FOOT_H   = 20
 local UNITS    = { "player", "party1", "party2", "party3", "party4" }
 
 -- Seuils des ressources (en dessous = avertissement)
@@ -88,7 +89,8 @@ local lastAttacker = nil       -- dernier joueur ennemi qui nous a frappés
 local testMode = false
 local lastQuestSig, lastResSig = "", ""
 local lastGroupSize = 0
-local mainFrame, banner, rows = nil, nil, {}
+local mainFrame, banner, kosFrame, rows = nil, nil, nil, {}
+local RefreshKOSWindow, ToggleKOSWindow, KOSCommand
 local silentSince = {}         -- name -> GetTime() since which nothing came from this member
 local noAddonNoticed = false   -- the "each member needs Outlaw" line, once per session
 
@@ -122,6 +124,12 @@ local TEST_MEMBERS = {
 local function Open(v)
     if issecretvalue and issecretvalue(v) then return nil end
     return v
+end
+
+local function PlayerName()
+    local n = Open(UnitName("player"))
+    if type(n) == "string" and n ~= "" then me = n end
+    return me
 end
 
 local function Print(msg)
@@ -190,8 +198,8 @@ local function GetUnspentTalents()
 end
 
 local function GetXPPercent()
-    local cur, max = UnitXP("player"), UnitXPMax("player")
-    if max and max > 0 then return floor(cur / max * 100) end
+    local cur, max = Open(UnitXP("player")), Open(UnitXPMax("player"))
+    if cur and max and max > 0 then return floor(cur / max * 100) end
     return 100
 end
 
@@ -367,10 +375,14 @@ local function Send(msg)
 end
 
 local function BroadcastStatus()
-    local _, token = UnitClass("player")
+    local _, rawToken = UnitClass("player")
+    local token = Open(rawToken)
+    local lvl = Open(UnitLevel("player")) or 0
+    local money = Open(GetMoney()) or 0
+    local pname = PlayerName()
     Send(table.concat({
-        "S", UnitLevel("player"), GetXPPercent(), GetMoney(), GetUnspentTalents(),
-        db and db.deaths[me] or 0, token or "", Clean(CurrentSubZone()), Clean(GetZoneText()),
+        "S", lvl, GetXPPercent(), money, GetUnspentTalents(),
+        db and pname and db.deaths[pname] or 0, token or "", Clean(CurrentSubZone()), Clean(GetZoneText()),
     }, "^"))
 end
 
@@ -560,6 +572,7 @@ local function RecordEnemy(guid, rawName, killed)
     kosCD[name] = GetTime()   -- pas d'alerte "repéré" pour un ennemi qu'on combat déjà
     if isNew then Print(string.format(L.kosAdded, name)) end
     if changed then SendKOS(name) end
+    if RefreshKOSWindow then RefreshKOSWindow() end
 end
 
 -- Alerte quand un joueur KOS est repéré (cible, survol, barre de nom, journal de combat)
@@ -620,7 +633,7 @@ local function GetMembers()
                 local m
                 if unit == "player" then
                     m = { name = name, class = token, level = lvl or 0, xp = GetXPPercent(),
-                          money = GetMoney(), talents = GetUnspentTalents(), deaths = db.deaths[name] or 0,
+                          money = Open(GetMoney()) or 0, talents = GetUnspentTalents(), deaths = db.deaths[name] or 0,
                           quests = selfQuests, res = selfRes, sub = CurrentSubZone(), zone = GetZoneText(),
                           hasAddon = true }
                 else
@@ -788,11 +801,32 @@ local function UpdateUI()
         Print("|cff9d9d9d" .. string.format(L.noAddonNotice, table.concat(silent, ", ")) .. "|r")
     end
 
+    if mainFrame.kosBtn then
+        local kc = 0
+        for _ in pairs(db.kos) do kc = kc + 1 end
+        mainFrame.kosBtn:SetText(kc > 0 and (L.kosBtn .. " (" .. kc .. ")") or L.kosBtn)
+    end
+
+    if mainFrame.footer and mainFrame.footerText then
+        local lvlSum, lvlCount, goldSum, deathSum = 0, 0, 0, 0
+        for i = 1, n do
+            local m = members[i]
+            if m.level and m.level > 0 then lvlSum, lvlCount = lvlSum + m.level, lvlCount + 1 end
+            if m.hasAddon then
+                if m.money then goldSum = goldSum + m.money end
+                if m.deaths then deathSum = deathSum + m.deaths end
+            end
+        end
+        local avgStr = lvlCount > 0 and string.format("%.1f", lvlSum / lvlCount) or "?"
+        mainFrame.footerText:SetText(string.format(L.summary, avgStr, FormatMoney(goldSum), ICON_SKULL, deathSum))
+        mainFrame.footer:SetShown(not db.collapsed and n > 0)
+    end
+
     if db.collapsed then
         mainFrame:SetHeight(HEAD_H)
         mainFrame.collapse:SetText("+")
     else
-        mainFrame:SetHeight(HEAD_H + n * ROW_H + 4)
+        mainFrame:SetHeight(HEAD_H + n * ROW_H + (n > 0 and FOOT_H or 0) + 4)
         mainFrame.collapse:SetText("-")
     end
 end
@@ -814,6 +848,7 @@ local function ShowTooltip(row)
 
     if not m.hasAddon then
         GameTooltip:AddLine(L.tipNoAddon, 0.6, 0.6, 0.6)
+        if m.name ~= PlayerName() then GameTooltip:AddLine(L.whisperHint, 0.5, 0.8, 1) end
         GameTooltip:Show()
         return
     end
@@ -849,6 +884,10 @@ local function ShowTooltip(row)
                 end
             end
         end
+    end
+    if m.name ~= PlayerName() then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(L.whisperHint, 0.5, 0.8, 1)
     end
     GameTooltip:Show()
 end
@@ -900,6 +939,11 @@ local function CreateRow(i)
 
     row:SetScript("OnEnter", ShowTooltip)
     row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    row:SetScript("OnMouseUp", function(self, btn)
+        if btn == "RightButton" and self.member and self.member.name ~= PlayerName() and ChatFrame_SendTell then
+            pcall(ChatFrame_SendTell, self.member.name)
+        end
+    end)
     row:Hide()
     return row
 end
@@ -943,7 +987,7 @@ local function CreateUI()
     mainFrame:SetBackdropColor(0.05, 0.05, 0.07, 0.92)
     mainFrame:SetBackdropBorderColor(0.83, 0.63, 0.09, 1)
 
-    mainFrame:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    mainFrame:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
     mainFrame:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
         local point, _, relPoint, x, y = self:GetPoint()
@@ -989,13 +1033,33 @@ local function CreateUI()
     mainFrame.close = close
 
     local share = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
-    share:SetSize(100, 18)
+    share:SetSize(88, 18)
     share:SetPoint("RIGHT", collapse, "LEFT", -4, 0)
     share:SetText(L.share)
     share:SetScript("OnClick", function() ShareAllQuests() end)
     mainFrame.share = share
 
+    local kosBtn = CreateFrame("Button", nil, mainFrame, "UIPanelButtonTemplate")
+    kosBtn:SetSize(56, 18)
+    kosBtn:SetPoint("RIGHT", share, "LEFT", -4, 0)
+    kosBtn:SetText(L.kosBtn)
+    kosBtn:SetScript("OnClick", function() if ToggleKOSWindow then ToggleKOSWindow() end end)
+    mainFrame.kosBtn = kosBtn
+
     for i = 1, MAX_ROWS do rows[i] = CreateRow(i) end
+
+    -- Bandeau résumé d'escouade (niveau moyen, or cumulé, morts totales)
+    local footer = CreateFrame("Frame", nil, mainFrame)
+    footer:SetHeight(FOOT_H)
+    footer:SetPoint("BOTTOMLEFT", mainFrame, "BOTTOMLEFT", 6, 3)
+    footer:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -6, 3)
+    local fbg = footer:CreateTexture(nil, "BACKGROUND")
+    fbg:SetAllPoints()
+    fbg:SetColorTexture(1, 1, 1, 0.06)
+    local ftext = footer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    ftext:SetPoint("CENTER", 0, 0)
+    mainFrame.footer = footer
+    mainFrame.footerText = ftext
 
     -- Bannière d'alerte (au-dessus de la fenêtre)
     banner = CreateFrame("Frame", "OutlawBanner", UIParent, BACKDROP_TPL)
@@ -1137,7 +1201,7 @@ local function OnAddonMessage(prefix, text, channel, sender)
     if prefix ~= PREFIX or not sender or not text then return end
     local name = Ambiguate and Ambiguate(sender, "short") or sender
     name = ShortName(name)
-    if name == me then return end
+    if name == PlayerName() then return end
     diag.received = diag.received + 1
     diag.from[name] = (diag.from[name] or 0) + 1
 
@@ -1172,7 +1236,7 @@ local function OnAddonMessage(prefix, text, channel, sender)
     elseif cmd == "K" then
         -- fusion d'une entrée KOS reçue (on garde les valeurs les plus hautes)
         -- format envoyé : K^name^class^level^race^kills^attacks
-        if a and a ~= "" and a ~= me then
+        if a and a ~= "" and a ~= PlayerName() then
             local en = KOSEntry(a)
             if b and b ~= "" then en.class = b end
             if d and d ~= "" then en.race = d end
@@ -1182,6 +1246,7 @@ local function OnAddonMessage(prefix, text, channel, sender)
             en.attacks = math.max(en.attacks or 0, tonumber(f) or 0)
             en.last = time()
             en.by = en.by or name
+            if RefreshKOSWindow then RefreshKOSWindow() end
         end
     elseif cmd == "KS" then
         if a then CheckKOS(a, nil, name, b) end
@@ -1492,11 +1557,122 @@ local function NormalizeName(n)
     return (n:gsub("(%S+)", function(w) return w:sub(1, 1):upper() .. w:sub(2):lower() end))
 end
 
-local function KOSCommand(args)
+local KOS_UI_MAX = 12
+
+RefreshKOSWindow = function()
+    if not kosFrame or not kosFrame:IsShown() then return end
+    local list = {}
+    for name, e in pairs(db.kos) do list[#list + 1] = { name = name, e = e } end
+    table.sort(list, function(x, y) return (x.e.last or 0) > (y.e.last or 0) end)
+    kosFrame.title:SetText(string.format(L.kosWinTitle, #list))
+    kosFrame.empty:SetShown(#list == 0)
+    local shown = math.min(#list, KOS_UI_MAX)
+    for i = 1, KOS_UI_MAX do
+        local r = kosFrame.entries[i]
+        local item = list[i]
+        if item then
+            local name, e = item.name, item.e
+            local lvl = (e.level and e.level > 0) and (" (" .. e.level .. ")") or ""
+            r.entryName = name
+            r.name:SetText("|c" .. ClassHex(e.class) .. name .. "|r" .. lvl)
+            r.stats:SetText(string.format(L.kosStats, e.kills or 0, e.attacks or 0) .. " · " .. (e.zone or "?"))
+            r:Show()
+        else
+            r.entryName = nil
+            r:Hide()
+        end
+    end
+    kosFrame:SetHeight(math.max(120, 68 + shown * 26))
+end
+
+ToggleKOSWindow = function()
+    if not kosFrame then
+        kosFrame = CreateFrame("Frame", "OutlawKOSFrame", UIParent, BACKDROP_TPL)
+        kosFrame:SetSize(340, 140)
+        kosFrame:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+        kosFrame:SetFrameStrata("DIALOG")
+        kosFrame:SetClampedToScreen(true)
+        kosFrame:SetMovable(true)
+        kosFrame:EnableMouse(true)
+        kosFrame:RegisterForDrag("LeftButton")
+        kosFrame:SetScript("OnDragStart", function(self) self:StartMoving() end)
+        kosFrame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+        kosFrame:SetBackdrop({
+            bgFile   = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            tile = false, edgeSize = 14,
+            insets = { left = 3, right = 3, top = 3, bottom = 3 },
+        })
+        kosFrame:SetBackdropColor(0.05, 0.04, 0.08, 0.95)
+        kosFrame:SetBackdropBorderColor(0.69, 0.28, 0.97, 1)
+        if UISpecialFrames then table.insert(UISpecialFrames, "OutlawKOSFrame") end
+
+        kosFrame.title = kosFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        kosFrame.title:SetPoint("TOPLEFT", 12, -10)
+        local x = CreateFrame("Button", nil, kosFrame, "UIPanelCloseButton")
+        x:SetPoint("TOPRIGHT", -2, -2)
+        x:SetScript("OnClick", function() kosFrame:Hide() end)
+
+        kosFrame.empty = kosFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        kosFrame.empty:SetPoint("CENTER", 0, 0)
+        kosFrame.empty:SetText(L.kosEmpty)
+
+        kosFrame.entries = {}
+        for i = 1, KOS_UI_MAX do
+            local r = CreateFrame("Frame", nil, kosFrame)
+            r:SetSize(316, 24)
+            r:SetPoint("TOPLEFT", 12, -32 - (i - 1) * 26)
+            local bg = r:CreateTexture(nil, "BACKGROUND")
+            bg:SetAllPoints()
+            bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.05 or 0.02)
+            r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            r.name:SetPoint("TOPLEFT", 4, -2)
+            r.stats = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            r.stats:SetPoint("BOTTOMLEFT", 4, 1)
+            r.del = CreateFrame("Button", nil, r, "UIPanelButtonTemplate")
+            r.del:SetSize(20, 18)
+            r.del:SetPoint("RIGHT", -2, 0)
+            r.del:SetText("X")
+            r.del:SetScript("OnClick", function()
+                if r.entryName and db.kos[r.entryName] then
+                    local removed = r.entryName
+                    db.kos[removed] = nil
+                    Print(string.format(L.kosRemoved, removed))
+                    UpdateUI()
+                    RefreshKOSWindow()
+                end
+            end)
+            r:Hide()
+            kosFrame.entries[i] = r
+        end
+
+        local addBtn = CreateFrame("Button", nil, kosFrame, "UIPanelButtonTemplate")
+        addBtn:SetSize(96, 20)
+        addBtn:SetPoint("BOTTOMLEFT", 12, 8)
+        addBtn:SetText(L.kosAddTarget)
+        addBtn:SetScript("OnClick", function() KOSCommand("add") end)
+        kosFrame.addBtn = addBtn
+
+        local clrBtn = CreateFrame("Button", nil, kosFrame, "UIPanelButtonTemplate")
+        clrBtn:SetSize(74, 20)
+        clrBtn:SetPoint("BOTTOMRIGHT", -12, 8)
+        clrBtn:SetText(L.kosClearBtn)
+        clrBtn:SetScript("OnClick", function() KOSCommand("clear") end)
+        kosFrame.clrBtn = clrBtn
+        kosFrame:Hide()
+    end
+    kosFrame:SetShown(not kosFrame:IsShown())
+    if kosFrame:IsShown() then RefreshKOSWindow() end
+end
+
+KOSCommand = function(args)
     local sub, arg = (args or ""):match("^(%S*)%s*(.-)$")
     sub = (sub or ""):lower()
 
-    if sub == "" or sub == "list" or sub == "liste" then
+    if sub == "ui" or sub == "window" or sub == "fenetre" then
+        ToggleKOSWindow()
+
+    elseif sub == "" or sub == "list" or sub == "liste" then
         local list = {}
         for name, e in pairs(db.kos) do list[#list + 1] = { name = name, e = e } end
         if #list == 0 then Print(L.kosEmpty); return end
@@ -1534,12 +1710,16 @@ local function KOSCommand(args)
         end
         Print(string.format(L.kosAdded, name))
         SendKOS(name)
+        UpdateUI()
+        RefreshKOSWindow()
 
     elseif sub == "del" or sub == "suppr" or sub == "remove" then
         local name = NormalizeName(arg)
         if name and db.kos[name] then
             db.kos[name] = nil
             Print(string.format(L.kosRemoved, name))
+            UpdateUI()
+            RefreshKOSWindow()
         else
             Print(L.kosNotFound)
         end
@@ -1547,10 +1727,37 @@ local function KOSCommand(args)
     elseif sub == "clear" or sub == "vider" then
         wipe(db.kos)
         Print(L.kosCleared)
+        UpdateUI()
+        RefreshKOSWindow()
 
     else
         Print(L.kosUsage)
     end
+end
+
+-------------------------------------------------------------------------------
+-- Menu des addons de la minicarte (TOC, sans taint)
+-------------------------------------------------------------------------------
+function Outlaw_OnAddonCompartmentClick(_, inputData)
+    if not mainFrame then return end
+    local btn = type(inputData) == "table" and inputData.buttonName or inputData
+    if btn == "RightButton" then
+        SlashCmdList["OUTLAW"]("mute")
+    else
+        SlashCmdList["OUTLAW"]("")
+    end
+end
+
+function Outlaw_OnAddonCompartmentEnter(_, line)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(line, "ANCHOR_LEFT")
+    if GameTooltip_SetTitle then GameTooltip_SetTitle(GameTooltip, "Outlaw") else GameTooltip:AddLine("Outlaw", 1, 0.82, 0) end
+    GameTooltip:AddLine(L.compTip, 1, 1, 1)
+    GameTooltip:Show()
+end
+
+function Outlaw_OnAddonCompartmentLeave()
+    if GameTooltip then GameTooltip:Hide() end
 end
 
 SLASH_OUTLAW1 = "/outlaw"
@@ -1568,6 +1775,9 @@ SlashCmdList["OUTLAW"] = function(msg)
         db.point, db.relPoint, db.x, db.y = "CENTER", "CENTER", 0, 0
         mainFrame:Show()
         Print(L.recentered)
+    elseif cmd == "lock" then
+        db.locked = not db.locked
+        Print(db.locked and L.lockOn or L.lockOff)
     elseif cmd == "test" then
         ToggleTest()
     elseif cmd == "resetdeaths" then

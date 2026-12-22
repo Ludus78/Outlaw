@@ -36,13 +36,16 @@ Le client WoW Forever réserve le journal de combat à Blizzard. Outlaw ne l'uti
 
 - `/outlaw` : afficher ou masquer la fenêtre.
 - `/outlaw reset` : recentrer la fenêtre.
+- `/outlaw lock` : verrouiller ou déverrouiller le déplacement de la fenêtre.
 - `/outlaw test` : groupe simulé de 5 joueurs, dont un sans Outlaw, et alerte PvP, pour tester seul (retaper pour quitter).
 - `/outlaw resetdeaths` : remettre les compteurs de morts du groupe à zéro.
-- `/outlaw kos` : la liste ; `/outlaw kos add [nom]` (sans nom : la cible), `/outlaw kos del <nom>`, `/outlaw kos clear`.
+- `/outlaw kos` : la liste dans le chat ; `/outlaw kos ui` (ou bouton **KOS** en en-tête) : ouvrir la fenêtre interactive d'avis de recherche ; `/outlaw kos add [nom]` (sans nom : la cible), `/outlaw kos del <nom>`, `/outlaw kos clear`.
 - `/outlaw splash` : revoir l'image d'accueil.
 - `/outlaw taille <0.8-2>` : taille de la fenêtre.
 - `/outlaw muet` (ou `mute`) : coupe les sons d'alerte (les bandeaux restent), retaper pour les rétablir.
 - `/outlaw debug` : ce que l'addon voit (API du client, messages envoyés et reçus, qui a Outlaw dans le groupe, dernière erreur). À taper quand un membre ne reçoit pas les infos.
+
+Clic droit sur la ligne d'un membre : ouvrir un chuchotement rapide. Un bandeau résumé en bas de fenêtre affiche le niveau moyen, l'or cumulé et le total de morts de l'escouade. Outlaw dispose aussi d'une entrée sans taint dans le menu des addons de la minicarte (clic gauche : afficher/masquer, clic droit : muet).
 
 La première fois que tu es en groupe, une image d'accueil s'affiche : double-cliquer dessus pour continuer. Elle ne revient plus ensuite (jamais en solo). Après avoir installé l'addon, redémarrer complètement le jeu (pas `/reload`) pour que l'image se charge.
 
@@ -54,6 +57,9 @@ Lancé dans WoW Forever (1.0) ; la 1.1 est vérifiée hors du jeu avec Lua 5.1 e
 
 ## Versions
 
+- **1.3.0** : fenêtre interactive KOS (bouton `KOS` / `/outlaw kos ui`), résumé d'escouade (niveau moyen, or total, morts), menu des addons sans taint, `/outlaw lock`, chuchotement au clic droit, durcissement des valeurs secrètes en combat.
+- **1.2.0** : 11 langues, `/outlaw muet`, pas de spam en BG/arène, découpe UTF-8 des quêtes, eau pour druides en forme, fermeture Échap/X sur le splash, bandeaux extensibles.
+- **1.1.3** : alerte PvP fonctionnelle en combat malgré les IDs secrets.
 - **1.1.2** : un membre sans Outlaw est marqué `Pas d'Outlaw` au lieu de « Or : ? » et « Zone : ? », qui laissaient croire que tout allait bien ; rappel unique dans le chat.
 - **1.1** : API Retail du client WoW Forever (objets, sorts, journal de quêtes), une erreur n'arrête plus le reste ; fenêtre masquée en solo ; image d'accueil au premier groupe ; fenêtre 25 % plus grande et crâne plus gros ; barre de vie même quand les PV sont secrets ; `/outlaw taille`, `/outlaw debug`.
 - **1.0** : première version.

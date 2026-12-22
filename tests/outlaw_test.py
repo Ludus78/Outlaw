@@ -208,7 +208,8 @@ class Outlaw(unittest.TestCase):
             lua = lua51.LuaRuntime()
             lua.execute('function GetLocale() return "%s" end' % locale)
             ns = lua.table()
-            src = open(os.path.join(ADDON, "Locales.lua"), encoding="utf-8").read()
+            with open(os.path.join(ADDON, "Locales.lua"), encoding="utf-8") as fh:
+                src = fh.read()
             lua.eval("function(src) return assert(loadstring(src, 'Locales.lua')) end")(src)("Outlaw", ns)
             return {k: v for k, v in ns.L.items()}  # raw keys only: the metatable fallback is not iterated
 
@@ -300,6 +301,54 @@ class Outlaw(unittest.TestCase):
         self.g = self.lua.globals()
         self.assertEqual(len([s for s in self.chat() if "/outlaw mu" in s]), 1)
         self.assertTrue(self.g.OutlawDB.hinted)
+
+    # --- 1.3.0 -------------------------------------------------------------
+
+    def test_squad_summary_footer_and_lock(self):
+        self.g.fire("CHAT_MSG_ADDON", "OUTLAW", "S^14^40^50000^0^2^PRIEST^Mine^Elwynn", "PARTY", "Grum")
+        footer = self.g.OutlawFrame.footerText.text
+        self.assertIn("12.0", footer)  # player=12, party1=12 (native UnitLevel)
+        self.assertIn("6", footer)     # 1g 23s 45c + 5g = 6g 23s 45c
+        self.assertIn("2", footer)     # 2 total deaths
+        self.g.SlashCmdList.OUTLAW("lock")
+        self.assertTrue(self.g.OutlawDB.locked)
+        self.g.SlashCmdList.OUTLAW("lock")
+        self.assertFalse(self.g.OutlawDB.locked)
+
+    def test_interactive_kos_window_add_and_remove(self):
+        self.g.SlashCmdList.OUTLAW("kos add Ragnaros")
+        self.g.SlashCmdList.OUTLAW("kos ui")
+        kos = self.g.OutlawKOSFrame
+        self.assertTrue(kos.shown)
+        self.assertIn("OutlawKOSFrame", list(self.g.UISpecialFrames.values()))
+        self.assertIn("Ragnaros", kos.entries[1].name.text)
+        # Clicking X removes the entry and updates the window.
+        del_btn = kos.entries[1]["del"]
+        del_btn.scripts["OnClick"](del_btn)
+        self.assertIsNone(self.g.OutlawDB.kos["Ragnaros"])
+        self.assertTrue(kos.empty.shown)
+
+    def test_toc_compartment_and_author(self):
+        lua = load("""
+          AddonCompartmentFrame = setmetatable({}, { __index = function(_, k) error("taint:" .. k) end })
+        """)
+        with open(os.path.join(ADDON, "Outlaw.toc"), encoding="utf-8") as f:
+            toc = dict(l[3:].strip().split(": ", 1) for l in f if l.startswith("## ") and ": " in l)
+        self.assertEqual(toc["Author"], "Ludus")
+        g = lua.globals()
+        click = g[toc["AddonCompartmentFunc"]]
+        enter = g[toc["AddonCompartmentFuncOnEnter"]]
+        leave = g[toc["AddonCompartmentFuncOnLeave"]]
+        self.assertTrue(click and enter and leave)
+        self.assertFalse(g.OutlawFrame.shown)
+        click("Outlaw", "LeftButton")
+        self.assertTrue(g.OutlawFrame.shown)
+        click("Outlaw", "RightButton")
+        self.assertTrue(g.OutlawDB.mute)
+        enter("Outlaw", g.UIParent)
+        self.assertTrue(g.GameTooltip.shown)
+        leave("Outlaw", g.UIParent)
+        self.assertFalse(g.GameTooltip.shown)
 
 
 if __name__ == "__main__":
